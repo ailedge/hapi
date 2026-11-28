@@ -212,6 +212,10 @@ function createHapiMcpServer(
     const mcp = new McpServer({
         name: "HAPI MCP",
         version: "1.0.0",
+    }, {
+        // Bound validation work independently of the HTTP body byte limit.
+        // HAPI tools accept small metadata objects and local file paths.
+        maxToolInputElements: 10_000,
     });
 
     const changeTitleInputSchema: z.ZodTypeAny = z.object({
@@ -885,6 +889,7 @@ export async function startHappyServer(client: ApiSessionClient, options: StartH
             linkPrVisibilitySyncers.add(setLinkPrVisible);
         }
         const transport = new StreamableHTTPServerTransport({
+            maxRequestBodySize: 1024 * 1024,
             sessionIdGenerator: () => randomUUID(),
             onsessioninitialized: (sessionId) => {
                 transports.set(sessionId, transport);
