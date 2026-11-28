@@ -10,31 +10,32 @@ type Request =
 
 /** This page accepts messages from untrusted, independently operated Hubs.
  * Never execute a ceremony without binding its challenge/account to that Hub. */
-export async function parseCeremonyRequest(fragment: string): Promise<Request> {
+export async function parseCeremonyRequest(fragment: string, localOrigin?: string): Promise<Request> {
     if (fragment.length > PASSKEY_MAX_REQUEST_LENGTH * 6) throw new Error('Request is too large')
     const json = decodeURIComponent(fragment.replace(/^#/, ''))
     if (json.length > PASSKEY_MAX_REQUEST_LENGTH) throw new Error('Request is too large')
     const value = JSON.parse(json) as Request
     if (!value || !value.options || (value.operation !== 'login' && value.operation !== 'register')) throw new Error('Invalid request')
     const hub = canonicalPasskeyHub(value.hub)
-    if (hub !== value.hub) throw new Error('Invalid Hub address')
+    if (hub !== value.hub || (localOrigin !== undefined && hub !== localOrigin)) throw new Error('Invalid Hub address')
+    const rpId = localOrigin === undefined ? PASSKEY_RP_ID : new URL(localOrigin).hostname
     validatePasskeyChallenge(value.options.challenge, hub, value.operation, 'browser')
     if (value.operation === 'login') {
-        if (value.options.rpId !== PASSKEY_RP_ID || !value.options.allowCredentials?.length) throw new Error('Invalid relying party or credentials')
+        if (value.options.rpId !== rpId || !value.options.allowCredentials?.length) throw new Error('Invalid relying party or credentials')
         return {
             hub, operation: 'login', options: {
-                challenge: value.options.challenge, rpId: PASSKEY_RP_ID,
+                challenge: value.options.challenge, rpId,
                 allowCredentials: value.options.allowCredentials, userVerification: 'required', timeout: 120000
             }
         }
     }
-    if (value.options.rp?.id !== PASSKEY_RP_ID) throw new Error('Invalid relying party')
+    if (value.options.rp?.id !== rpId) throw new Error('Invalid relying party')
     await validatePasskeyUserHandle(value.options.user.id, hub)
     if (!value.options.user.name.endsWith(`@${new URL(hub).host}`)) throw new Error('Invalid account name')
     return {
         hub, operation: 'register', options: {
             challenge: value.options.challenge,
-            rp: { id: PASSKEY_RP_ID, name: 'HAPI' },
+            rp: { id: rpId, name: 'HAPI' },
             user: { ...value.options.user, displayName: `HAPI · ${new URL(hub).host}` },
             pubKeyCredParams: [{ alg: -7, type: 'public-key' }, { alg: -257, type: 'public-key' }],
             excludeCredentials: value.options.excludeCredentials,

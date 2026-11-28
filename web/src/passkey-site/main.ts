@@ -1,5 +1,5 @@
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
-import { PASSKEY_COMPLETE_PATH, PASSKEY_ORIGIN } from '@hapi/protocol/passkey'
+import { PASSKEY_COMPLETE_PATH, PASSKEY_HUB_PAGE, PASSKEY_ORIGIN } from '@hapi/protocol/passkey'
 import { parseCeremonyRequest } from './request'
 
 const title = document.querySelector<HTMLHeadingElement>('h1')!
@@ -10,11 +10,13 @@ const cancel = document.querySelector<HTMLButtonElement>('#cancel')!
 
 async function setup() {
     const fragment = location.hash
-    history.replaceState(null, '', '/')
-    if (location.origin !== PASSKEY_ORIGIN || window.top !== window.self || !window.isSecureContext) {
-        throw new Error('Open this authentication page directly on auth.hapi.run over HTTPS.')
+    history.replaceState(null, '', location.pathname)
+    const hubPage = location.pathname === PASSKEY_HUB_PAGE
+    const sharedPage = location.origin === PASSKEY_ORIGIN && location.pathname === '/'
+    if ((!hubPage && !sharedPage) || location.protocol !== 'https:' || window.top !== window.self || !window.isSecureContext) {
+        throw new Error('Open the passkey page directly over HTTPS.')
     }
-    const request = await parseCeremonyRequest(fragment)
+    const request = await parseCeremonyRequest(fragment, hubPage ? location.origin : undefined)
     hubLabel.textContent = request.hub
     title.textContent = request.operation === 'register' ? 'Add a HAPI passkey' : 'Sign in to HAPI'
     status.textContent = 'Continue only if this is the Hub you intended to use.'

@@ -72,6 +72,7 @@ Read by `hapi hub` (alias `hapi server`).
 | `HAPI_PUBLIC_URL` | `publicUrl` | `http://localhost:<port>` | Public URL of the hub. Must be the canonical HTTPS origin (no path) for [passkeys](./authentication.md#passkeys); also used by the Telegram Mini App and to derive default CORS origins. |
 | `CORS_ORIGINS` | `corsOrigins` | Origin of `publicUrl` | Comma-separated allowed origins, or `*`. A separately hosted web app needs its exact origin here for passkey callbacks. |
 | `HAPI_PASSKEY_NATIVE_ORIGINS` | – | – | Extra trusted Android app origins for native passkeys, comma-separated, each `android:apk-key-hash:<hash>`. Only needed for custom-signed Android builds; any other form stops the hub from starting. |
+| `HAPI_PASSKEY_WEB_ORIGIN` | – | unset | Serve browser passkey registration and sign-in on the Hub. Set this to the same canonical HTTPS origin as `HAPI_PUBLIC_URL`. See [Hub-hosted web passkeys](./authentication.md#hub-hosted-web-passkeys). |
 
 ### Relay tunnel
 

@@ -12,6 +12,13 @@ function request(operation: 'login' | 'register' = 'login') {
 const fragment = (r: unknown) => `#${encodeURIComponent(JSON.stringify(r))}`
 
 describe('static passkey bridge', () => {
+    it('binds a Hub-hosted ceremony to its own origin and exact hostname', async () => {
+        const local = request()
+        local.options.rpId = new URL(hub).hostname
+        expect((await parseCeremonyRequest(fragment(local), hub)).options).toMatchObject({ rpId: 'hub.example.com' })
+        await expect(parseCeremonyRequest(fragment(local), 'https://other.example.com')).rejects.toThrow()
+        await expect(parseCeremonyRequest(fragment(request()), hub)).rejects.toThrow()
+    })
     it('pins the RP and user verification, ignoring untrusted extensions', async () => {
         const input = { ...request(), options: { ...request().options, userVerification: 'discouraged', extensions: { largeBlob: { read: true } } } }
         const result = await parseCeremonyRequest(fragment(input))

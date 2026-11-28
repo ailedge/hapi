@@ -8,16 +8,18 @@ import { join, resolve } from 'node:path'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { FOLLOW_SESSION_REDIRECTS_HEADER } from '@hapi/protocol'
-import { createPasskeyNativeLoginChallenge, PASSKEY_ORIGIN, PASSKEY_RP_ID, passkeyUserHandleHub } from '@hapi/protocol/passkey'
+import { createPasskeyNativeLoginChallenge, PASSKEY_HUB_PAGE, PASSKEY_ORIGIN, PASSKEY_RP_ID, passkeyUserHandleHub } from '@hapi/protocol/passkey'
 import { createConfiguration } from '../src/configuration'
 import { Store } from '../src/store'
 import { signWebJwt } from '../src/web/authTokens'
 import { createAuthMiddleware, type WebAppEnv } from '../src/web/middleware/auth'
-import { createPasskeyLoginRoutes, createPasskeyManagementRoutes, PasskeyChallengeStore } from '../src/web/routes/passkey'
+import { createPasskeyLoginRoutes, createPasskeyManagementRoutes, PasskeyChallengeStore, webPasskeyConfig } from '../src/web/routes/passkey'
 import { SoftAuthenticator } from '../src/web/testHelpers/passkeyAuthenticator'
 
 const hub = 'https://hub.test'
-const webOrigin = 'https://app.test'
+const local = process.argv.includes('--hub')
+const webOrigin = local ? hub : 'https://app.test'
+const ceremonyPage = new URL(local ? PASSKEY_HUB_PAGE : '/', local ? hub : PASSKEY_ORIGIN)
 const androidOrigin = 'android:apk-key-hash:browser-integration-test'
 const secret = randomBytes(32)
 const home = await mkdtemp(join(tmpdir(), 'hapi-passkey-browser-'))
@@ -27,6 +29,7 @@ await createConfiguration()
 const store = new Store(':memory:')
 const deps = {
     jwtSecret: secret, store, hubUrl: () => hub, corsOrigins: () => [webOrigin],
+    web: webPasskeyConfig(hub, local ? hub : undefined),
     challenges: new PasskeyChallengeStore(), native: { rpId: PASSKEY_RP_ID, origins: [PASSKEY_ORIGIN, androidOrigin] }
 }
 const app = new Hono<WebAppEnv>()
@@ -40,6 +43,7 @@ if (!bundle.success) throw new AggregateError(bundle.logs)
 const bundleJS = await bundle.outputs[0].text()
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
 const requests: string[] = []
+const origins = new Set<string>()
 let cdp: CDPSession | undefined
 try {
     browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL, args: ['--no-sandbox'] })
@@ -52,13 +56,14 @@ try {
     await context.route('**/*', async (route) => {
         const request = route.request()
         const url = new URL(request.url())
+        origins.add(url.origin)
         if (url.origin === hub && url.pathname.startsWith('/api/')) {
             requests.push(`${request.method()} ${url.pathname} (${request.headers().origin ?? "no-origin"})`)
             const response = await app.request(request.url(), {
                 method: request.method(), headers: request.headers(), body: request.postDataBuffer() ?? undefined
             })
             const location = response.headers.get('location')
-            requests.push(`→ ${response.status}${location ? ` ${location}` : ''}`)
+            requests.push(`→ ${response.status}${location ? ` ${new URL(location).pathname}` : ''}`)
             // Playwright route.fulfill drops Location fragments on 3xx navigations, so the
             // passkey callback never sees #state/#code and the opener hangs. Apply the
             // fragment client-side the way a real document navigation would.
@@ -80,8 +85,8 @@ try {
             await route.fulfill({ contentType: 'text/javascript', body: callbackJS })
         } else if (url.origin === webOrigin && url.pathname === '/') {
             await route.fulfill({ contentType: 'text/html', body: `<body data-token="${token}" data-hub="${hub}"><button id="register">Register</button><button id="login">Login</button><p id="result"></p><script type="module" src="/fixture.js"></script></body>` })
-        } else if (url.origin === PASSKEY_ORIGIN && ['/', '/main.js', '/style.css'].includes(url.pathname)) {
-            const file = resolve(import.meta.dir, '../../website/dist/auth', url.pathname === '/' ? 'index.html' : url.pathname.slice(1))
+        } else if (url.origin === ceremonyPage.origin && [ceremonyPage.pathname, new URL('main.js', ceremonyPage).pathname, new URL('style.css', ceremonyPage).pathname].includes(url.pathname)) {
+            const file = resolve(import.meta.dir, local ? '../../web/public/passkey-ceremony' : '../../website/dist/auth', url.pathname.split('/').pop() || 'index.html')
             await route.fulfill({
                 contentType: url.pathname.endsWith('.js') ? 'text/javascript' : url.pathname.endsWith('.css') ? 'text/css' : 'text/html',
                 headers: { 'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; form-action https:; frame-ancestors 'none'; base-uri 'none'", 'referrer-policy': 'strict-origin' },
@@ -100,7 +105,7 @@ try {
         const popupEvent = page.waitForEvent('popup')
         await page.click(button)
         const popup = await popupEvent
-        await popup.waitForURL(`${PASSKEY_ORIGIN}/**`)
+        await popup.waitForURL(url => url.origin === ceremonyPage.origin && url.pathname === ceremonyPage.pathname)
         cdp = await context.newCDPSession(popup)
         await cdp.send('WebAuthn.enable')
         const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
@@ -122,37 +127,46 @@ try {
     if (!credential.userHandle || passkeyUserHandleHub(Buffer.from(credential.userHandle, 'base64')) !== hub) throw new Error('Browser-created passkey did not store its Hub')
     if (store.passkeys.listByNamespace('team').length !== 1) throw new Error('Browser registration did not reach Hub')
 
-    // A synced browser-created key signs an Android-origin assertion to the real
-    // Hub in one ceremony: the app's own fresh challenge, Hub from the handle.
-    const options = { challenge: createPasskeyNativeLoginChallenge() }
-    if (passkeyUserHandleHub(Buffer.from(credential.userHandle, 'base64')) !== hub) throw new Error('Native sign-in could not locate the Hub')
-    const hash = (value: string | Buffer) => createHash('sha256').update(value).digest()
-    const data = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge: options.challenge, origin: androidOrigin, crossOrigin: false }))
-    const counter = Buffer.alloc(4); counter.writeUInt32BE(credential.signCount + 1)
-    const authData = Buffer.concat([hash(PASSKEY_RP_ID), Buffer.from([0x05]), counter])
-    const signature = sign('sha256', Buffer.concat([authData, hash(data)]), createPrivateKey({ key: Buffer.from(credential.privateKey, 'base64'), type: 'pkcs8', format: 'der' }))
-    const id = Buffer.from(credential.credentialId, 'base64').toString('base64url')
-    const native = await app.request('/api/passkey/login/verify', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ response: { id, rawId: id, type: 'public-key', clientExtensionResults: {}, response: { clientDataJSON: data.toString('base64url'), authenticatorData: authData.toString('base64url'), signature: signature.toString('base64url') } } })
-    })
-    if (native.status !== 200) throw new Error(`Browser → App failed: ${await native.text()}`)
-    console.log('PASS: browser-created Passkey signs into native endpoint')
+    async function registerSyncedNative() {
+        // A synced browser-created key signs an Android-origin assertion to the real
+        // Hub in one ceremony: the app's own fresh challenge, Hub from the handle.
+        const options = { challenge: createPasskeyNativeLoginChallenge() }
+        const hash = (value: string | Buffer) => createHash('sha256').update(value).digest()
+        const data = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge: options.challenge, origin: androidOrigin, crossOrigin: false }))
+        const counter = Buffer.alloc(4); counter.writeUInt32BE(credential.signCount + 1)
+        const authData = Buffer.concat([hash(PASSKEY_RP_ID), Buffer.from([0x05]), counter])
+        const signature = sign('sha256', Buffer.concat([authData, hash(data)]), createPrivateKey({ key: Buffer.from(credential.privateKey, 'base64'), type: 'pkcs8', format: 'der' }))
+        const id = Buffer.from(credential.credentialId, 'base64').toString('base64url')
+        const native = await app.request('/api/passkey/login/verify', {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ response: { id, rawId: id, type: 'public-key', clientExtensionResults: {}, response: { clientDataJSON: data.toString('base64url'), authenticatorData: authData.toString('base64url'), signature: signature.toString('base64url') } } })
+        })
+        if (native.status !== 200) throw new Error(`Browser → App failed: ${await native.text()}`)
+        console.log('PASS: browser-created Passkey signs into native endpoint')
 
-    // Register through native endpoints, then import the synced key into Chromium.
-    const soft = new SoftAuthenticator(PASSKEY_RP_ID, androidOrigin)
-    const registration = await app.request('/api/passkey/register/options', {
-        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: '{"client":"native"}'
-    })
-    const creation = await registration.json() as { challenge: string; user: { id: string } }
-    const registered = await app.request('/api/passkey/register/verify', {
-        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ response: soft.create(creation) })
-    })
-    if (registered.status !== 200) throw new Error(await registered.text())
-    const second = await virtualPopup('#login', soft.virtualCredential())
+        // Register through native endpoints, then import the synced key into Chromium.
+        const soft = new SoftAuthenticator(PASSKEY_RP_ID, androidOrigin)
+        const registration = await app.request('/api/passkey/register/options', {
+            method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: '{"client":"native"}'
+        })
+        const creation = await registration.json() as { challenge: string; user: { id: string } }
+        const registered = await app.request('/api/passkey/register/verify', {
+            method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ response: soft.create(creation) })
+        })
+        if (registered.status !== 200) throw new Error(await registered.text())
+        return soft.virtualCredential()
+    }
+    const second = await virtualPopup('#login', local ? credential : await registerSyncedNative())
     await second.popup.click('#continue')
     await page.waitForFunction(() => document.querySelector('#result')?.textContent?.startsWith('session:'))
-    console.log('PASS: native-created Passkey signs into web via static bridge, callback, and PKCE')
+    if (local) {
+        if (credential.rpId !== new URL(hub).hostname || origins.size !== 1 || !origins.has(hub)) {
+            throw new Error('Expected a Hub-bound credential and exclusively same-origin requests')
+        }
+        console.log('PASS: Hub-hosted passkey registration and sign-in use only the Hub origin')
+    } else {
+        console.log('PASS: native-created Passkey signs into web via static bridge, callback, and PKCE')
+    }
 } catch (error) {
     console.error(requests.join("\n"))
     throw error

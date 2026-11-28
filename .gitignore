@@ -3,6 +3,7 @@
 
 # Build output
 **/dist/
+/web/public/passkey-ceremony/
 **/.vitepress/cache/
 **/dist-exe/
 **/*.tsbuildinfo

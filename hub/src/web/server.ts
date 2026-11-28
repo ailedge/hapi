@@ -20,6 +20,7 @@ import {
     createPasskeyLoginRoutes,
     createPasskeyManagementRoutes,
     nativePasskeyConfigFromEnv,
+    webPasskeyConfig,
     PasskeyChallengeStore
 } from './routes/passkey'
 import { createEventsRoutes } from './routes/events'
@@ -242,6 +243,14 @@ function withVaryAcceptEncoding(response: Response): Response {
 }
 
 export function getStaticCacheHeaders(requestPath: string, options?: { spaFallback?: boolean }): Record<string, string> {
+    if (!options?.spaFallback && requestPath.startsWith('/passkey-ceremony/')) {
+        return {
+            'Cache-Control': 'no-store',
+            'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+            'Referrer-Policy': 'strict-origin',
+            'X-Content-Type-Options': 'nosniff'
+        }
+    }
     if (!options?.spaFallback && requestPath === '/sw.js') {
         return {
             'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -380,7 +389,8 @@ export function createWebApp(options: {
 
     app.route('/cli', createCliRoutes(options.getSyncEngine))
 
-    app.route('/api', createAuthRoutes(options.jwtSecret, options.store))
+    const webPasskeys = webPasskeyConfig(configuration.publicUrl, process.env.HAPI_PASSKEY_WEB_ORIGIN)
+    app.route('/api', createAuthRoutes(options.jwtSecret, options.store, webPasskeys.rpId))
     app.route('/api', createBindRoutes(options.jwtSecret, options.store))
     const passkeyDeps = {
         jwtSecret: options.jwtSecret,
@@ -388,6 +398,7 @@ export function createWebApp(options: {
         corsOrigins: () => corsOrigins,
         hubUrl: () => configuration.publicUrl,
         challenges: new PasskeyChallengeStore(),
+        web: webPasskeys,
         native: nativePasskeyConfigFromEnv()
     }
     app.route('/api', createPasskeyLoginRoutes(passkeyDeps))
