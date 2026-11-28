@@ -124,7 +124,7 @@ Implementation notes:
 Source of truth: `shared/src/passkey.ts`, `hub/src/web/routes/passkey.ts`,
 `web/src/lib/passkey.ts`, `web/src/passkey-site/`.
 
-Web and native clients use **one RP ID: `auth.hapi.run`**. A credential registered
+By default, web and native clients use **one RP ID: `auth.hapi.run`**. A credential registered
 from either client can sign in to the other, for the **same Hub and namespace**.
 The public key and credential-to-namespace mapping stay in that Hub's database;
 the official authentication site is static, not an account server.
@@ -136,6 +136,8 @@ The web app must also use HTTPS and allow the authentication popup. Separately
 hosted web apps must have their exact origin in `CORS_ORIGINS`; `*` does not grant
 permission to receive authentication callbacks.
 
+With [Hub-hosted web passkeys](../../guide/authentication.md#hub-hosted-web-passkeys), the Hub requires the callback origin and form origin to match `HAPI_PASSKEY_WEB_ORIGIN`. It uses that origin's hostname as the web RP ID. Native clients continue to use the shared RP and their own credentials.
+
 ### Browser ceremony
 
 1. The initiating tab generates a random state and PKCE verifier; it keeps the
@@ -144,7 +146,7 @@ permission to receive authentication callbacks.
    `POST /api/passkey/browser/register/start` with a JWT for registration; it
    additionally accepts `name`. PKCE is SHA-256/base64url, without padding.
 2. The Hub creates a one-time, five-minute transaction and returns `{url}`.
-   Open that URL on `https://auth.hapi.run/` in the popup. Its fragment contains
+   Open that URL in the popup. Accept the shared page at `https://auth.hapi.run/` or the current web origin's exact `/passkey-ceremony/index.html` path over HTTPS. Its fragment contains
    `{hub, operation, options}` only, never an access token/JWT/verifier.
 3. The static page checks the challenge/account's Hub binding, shows the Hub
    address, and calls WebAuthn after user confirmation. It enforces user

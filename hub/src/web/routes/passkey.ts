@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { isIP } from 'node:net'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
@@ -14,7 +15,7 @@ import {
 import {
     canonicalPasskeyHub, encodePasskeyChallenge, parsePasskeyNativeLoginChallenge, PASSKEY_CALLBACK_PATH,
     PASSKEY_MAX_REQUEST_LENGTH, PASSKEY_NATIVE_LOGIN_MAX_AGE_MS, PASSKEY_NATIVE_LOGIN_MAX_SKEW_MS,
-    PASSKEY_ORIGIN, PASSKEY_RP_ID, type PasskeyChannel, type PasskeyOperation
+    PASSKEY_HUB_PAGE, PASSKEY_ORIGIN, PASSKEY_RP_ID, type PasskeyChannel, type PasskeyOperation
 } from '@hapi/protocol/passkey'
 import { getConfiguration } from '../../configuration'
 import { getOrCreateOwnerId } from '../../config/ownerId'
@@ -111,6 +112,20 @@ export class PasskeyChallengeStore extends OneTimeStore<ChallengeEntry> {
 }
 
 export type NativePasskeyConfig = { rpId: string; origins: string[] }
+export function webPasskeyConfig(publicUrl: string, pinnedOrigin: string | undefined) {
+    if (pinnedOrigin === undefined) return { origin: PASSKEY_ORIGIN, rpId: PASSKEY_RP_ID, page: '/' }
+    const invalid = 'HAPI_PASSKEY_WEB_ORIGIN must be the canonical HTTPS DNS origin configured in HAPI_PUBLIC_URL'
+    try {
+        const origin = canonicalPasskeyHub(pinnedOrigin)
+        const rpId = new URL(origin).hostname
+        if ((pinnedOrigin !== origin && pinnedOrigin !== origin + '/') || origin !== canonicalPasskeyHub(publicUrl)
+            || isIP(rpId) || !rpId.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) {
+            throw new Error(invalid)
+        }
+        return { origin, rpId, page: PASSKEY_HUB_PAGE }
+    } catch { throw new Error(invalid) }
+}
+
 export const OFFICIAL_ANDROID_PASSKEY_ORIGINS = [
     'android:apk-key-hash:gPW441aKA2v53lho7kg86hFe1WjiLKXKUy4Iz3Kvfs8'
 ]
@@ -131,6 +146,7 @@ export type PasskeyRouteDeps = {
     corsOrigins: () => string[]
     hubUrl: () => string
     challenges: PasskeyChallengeStore
+    web: ReturnType<typeof webPasskeyConfig>
     native: NativePasskeyConfig
 }
 
@@ -150,25 +166,26 @@ async function optionsFor(
 ) {
     const hub = hubOrigin(deps)
     const entry: ChallengeEntry = {
-        kind, channel, hub, namespace, browser, fingerprint: fingerprint(deps), rpId: PASSKEY_RP_ID,
-        origins: channel === 'browser' ? [PASSKEY_ORIGIN] : deps.native.origins,
+        kind, channel, hub, namespace, browser, fingerprint: fingerprint(deps),
+        rpId: channel === 'browser' ? deps.web.rpId : deps.native.rpId,
+        origins: channel === 'browser' ? [deps.web.origin] : deps.native.origins,
         expiresAt: Date.now() + CHALLENGE_TTL_MS
     }
     const challenge = encodePasskeyChallenge({ v: 1, hub, operation: kind, channel, id: random(), nonce: random() })
     if (kind === 'login') {
-        const allowCredentials = deps.store.passkeys.listByRpId(PASSKEY_RP_ID)
+        const allowCredentials = deps.store.passkeys.listByRpId(entry.rpId)
             .filter((p) => constantTimeEquals(p.tokenFingerprint, entry.fingerprint))
             .map((p) => ({ id: p.id, transports: p.transports }))
         if (allowCredentials.length === 0) throw new Error('no_passkeys')
-        const options = await generateAuthenticationOptions({ rpID: PASSKEY_RP_ID, challenge: Buffer.from(challenge, 'base64url'), allowCredentials, userVerification: 'required' })
+        const options = await generateAuthenticationOptions({ rpID: entry.rpId, challenge: Buffer.from(challenge, 'base64url'), allowCredentials, userVerification: 'required' })
         deps.challenges.put(challenge, entry)
         return options
     }
     const ns = namespace!
-    const existing = deps.store.passkeys.listByNamespace(ns).filter((p) => p.rpId === PASSKEY_RP_ID)
+    const existing = deps.store.passkeys.listByNamespace(ns).filter((p) => p.rpId === entry.rpId)
     const account = ns === 'default' ? 'hapi' : `hapi:${ns}`
     const options = await generateRegistrationOptions({
-        rpName: 'HAPI', rpID: PASSKEY_RP_ID, challenge: Buffer.from(challenge, 'base64url'),
+        rpName: 'HAPI', rpID: entry.rpId, challenge: Buffer.from(challenge, 'base64url'),
         userID: await passkeyUserHandle(deps.jwtSecret, ns, hub),
         userName: `${account}@${new URL(hub).host}`,
         userDisplayName: `HAPI · ${new URL(hub).host}${ns === 'default' ? '' : ` (${ns})`}`,
@@ -291,14 +308,15 @@ async function browserStart(c: Context<WebAppEnv>, deps: PasskeyRouteDeps, opera
     const b = parsed.data
     try {
         const origin = canonicalPasskeyHub(b.callbackOrigin)
-        if (origin !== b.callbackOrigin || c.req.header('origin') !== origin
-            || (origin !== hubOrigin(deps) && !deps.corsOrigins().some((o) => o !== '*' && o === origin))) {
+        const allowedCallback = origin === hubOrigin(deps)
+            || (deps.web.page === '/' && deps.corsOrigins().includes(origin))
+        if (origin !== b.callbackOrigin || c.req.header('origin') !== origin || !allowedCallback) {
             return c.json({ error: 'Passkey callback origin is not allowed' }, 400)
         }
         const options = await optionsFor(deps, operation, 'browser', operation === 'register' ? c.get('namespace') : undefined, b)
         const request = JSON.stringify({ hub: hubOrigin(deps), operation, options })
         if (request.length > PASSKEY_MAX_REQUEST_LENGTH) return c.json({ error: 'Too many passkeys for browser sign-in' }, 400)
-        return c.json({ url: `${PASSKEY_ORIGIN}/#${encodeURIComponent(request)}` })
+        return c.json({ url: `${deps.web.origin}${deps.web.page}#${encodeURIComponent(request)}` })
     } catch (error) { return c.json({ error: message(error) }, message(error) === 'no_passkeys' ? 404 : 400) }
 }
 
@@ -316,7 +334,7 @@ export function createPasskeyLoginRoutes(deps: PasskeyRouteDeps): Hono<WebAppEnv
             const now = deps.challenges.clock()
             try { parsePasskeyNativeLoginChallenge(challenge, now) } catch { throw new Error('Passkey challenge expired') }
             const expectation: Expectation = {
-                rpId: PASSKEY_RP_ID, origins: deps.native.origins, fingerprint: fingerprint(deps),
+                rpId: deps.native.rpId, origins: deps.native.origins, fingerprint: fingerprint(deps),
                 expiresAt: Date.now() + CODE_TTL_MS
             }
             const replayUntil = now + PASSKEY_NATIVE_LOGIN_MAX_AGE_MS + PASSKEY_NATIVE_LOGIN_MAX_SKEW_MS
@@ -327,7 +345,7 @@ export function createPasskeyLoginRoutes(deps: PasskeyRouteDeps): Hono<WebAppEnv
     })
     app.post('/passkey/browser/login/start', (c) => browserStart(c, deps, 'login'))
     app.post('/passkey/browser/complete', async (c) => {
-        if (c.req.header('origin') !== PASSKEY_ORIGIN || !c.req.header('content-type')?.startsWith('application/x-www-form-urlencoded')) {
+        if (c.req.header('origin') !== deps.web.origin || !c.req.header('content-type')?.startsWith('application/x-www-form-urlencoded')) {
             return c.json({ error: 'Invalid ceremony origin or content type' }, 400)
         }
         // A native challenge can never be exchanged through the browser bridge.
@@ -402,7 +420,8 @@ export function createPasskeyManagementRoutes(deps: PasskeyRouteDeps): Hono<WebA
         const body: PasskeyListResponse = {
             passkeys: deps.store.passkeys.listByNamespace(c.get('namespace')).map((p) => ({
                 id: p.id, name: p.name, rpId: p.rpId, createdAt: p.createdAt, lastUsedAt: p.lastUsedAt,
-                valid: p.rpId === PASSKEY_RP_ID && constantTimeEquals(p.tokenFingerprint, fingerprint(deps))
+                valid: (p.rpId === deps.web.rpId || p.rpId === deps.native.rpId)
+                    && constantTimeEquals(p.tokenFingerprint, fingerprint(deps))
             }))
         }
         return c.json(body)

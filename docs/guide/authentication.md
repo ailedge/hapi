@@ -98,7 +98,7 @@ Requirements:
 - A separately hosted web app needs its exact origin in the hub's
   `CORS_ORIGINS`; `*` is not enough to receive the sign-in callback.
 
-How it works: all HAPI passkeys use the shared relying party
+By default, HAPI passkeys use the shared relying party
 `auth.hapi.run`. Registration and browser sign-in open a small static page on
 that domain, which runs the WebAuthn ceremony and posts the result straight
 back to your hub. It never receives your access token, and it stores nothing:
@@ -111,6 +111,19 @@ per-domain design must be registered again.
 
 To remove a passkey, open **Settings → Passkeys** and choose **Remove**.
 Removal takes effect immediately on every device that signed in with it.
+
+#### Hub-hosted web passkeys
+
+To keep browser registration and sign-in on your Hub, set these values on the Hub and restart it:
+
+```sh
+HAPI_PUBLIC_URL=https://hub.example.com
+HAPI_PASSKEY_WEB_ORIGIN=https://hub.example.com
+```
+
+Open the Hub at that exact address. Sign in with the access token, then use **Settings → General → Passkeys → Add passkey**. The popup loads from the Hub and the passkey is scoped to its exact hostname. The Hub checks the full HTTPS origin, including any port. A mismatched or invalid setting stops startup. A separately hosted web app cannot initiate this flow.
+
+Official native apps continue to use the shared RP. Use a separate passkey in those apps. Keep access to your Hub token for recovery if you change hostnames. To restore the shared browser flow, remove `HAPI_PASSKEY_WEB_ORIGIN` and restart the Hub. Stored credentials remain available when their RP is selected again.
 
 ## Native apps
 

@@ -1,4 +1,4 @@
-import { PASSKEY_ORIGIN, passkeyBase64url } from '@hapi/protocol/passkey'
+import { PASSKEY_HUB_PAGE, PASSKEY_ORIGIN, passkeyBase64url } from '@hapi/protocol/passkey'
 import {
     browserSupportsWebAuthn,
     WebAuthnError
@@ -56,7 +56,9 @@ async function browserCeremony(api: ApiClient, operation: 'login' | 'register', 
             callback.then(() => { throw new Error('Unexpected early Passkey callback') })
         ])
         const target = new URL(url)
-        if (target.origin !== PASSKEY_ORIGIN || target.pathname !== '/' || target.search || !target.hash) {
+        const sharedPage = target.origin === PASSKEY_ORIGIN && target.pathname === '/'
+        const hubPage = target.protocol === 'https:' && target.origin === window.location.origin && target.pathname === PASSKEY_HUB_PAGE
+        if ((!sharedPage && !hubPage) || target.username || target.password || target.search || !target.hash) {
             throw new Error('Unexpected Passkey authentication page')
         }
         if (popup.closed) throw cancelled()

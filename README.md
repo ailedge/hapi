@@ -1,5 +1,9 @@
 # HAPI
 
+**Ailedge fork, modified November 28, 2026.** This version adds [Hub-hosted web passkeys](docs/guide/authentication.md#hub-hosted-web-passkeys). The [source for this fork](https://github.com/ailedge/hapi) is available under the [GNU AGPL v3](LICENSE).
+
+For a deployment build, export `VITE_HAPI_SOURCE_REVISION=$(git rev-parse HEAD)` so **Settings → About → Source code** links to the exact revision. For upstream updates, merge the next `tiann/hapi` release tag into a review branch and run `bun run test:passkey:browser` before merging the update into this fork.
+
 Run official Claude Code / Codex / Cursor Agent / Grok Build / OpenCode / Kimi / Copilot / Antigravity / Pi / DeepSeek Harness sessions and control them remotely through native iOS / Android apps, Web / PWA, or Telegram Mini App.
 
 > **Why HAPI?** HAPI is a local-first alternative to Happy. See [Why Not Happy?](docs/guide/why-hapi.md) for the key differences.

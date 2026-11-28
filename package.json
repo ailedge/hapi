@@ -38,7 +38,7 @@
         "test:relay": "cd relay && bun run test",
         "test:web": "cd web && bun run test",
         "test:shared": "cd shared && bun run test",
-        "test:passkey:browser": "bun run build:passkey-site && bun hub/scripts/test-passkey-browser.ts",
+        "test:passkey:browser": "bun run build:passkey-site && bun web/scripts/build-passkey-site.ts --hub && bun hub/scripts/test-passkey-browser.ts && bun hub/scripts/test-passkey-browser.ts --hub",
         "test:e2e": "playwright test",
         "test:e2e:ui": "playwright test --ui",
         "test:mermaid-lightbox:playwright": "timeout 600 node scripts/dev/mermaid-lightbox-playwright.mjs",

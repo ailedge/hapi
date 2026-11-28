@@ -1,6 +1,7 @@
 /** Shared RP for native apps and the isolated, static browser ceremony page. */
 export const PASSKEY_RP_ID = 'auth.hapi.run'
 export const PASSKEY_ORIGIN = `https://${PASSKEY_RP_ID}`
+export const PASSKEY_HUB_PAGE = '/passkey-ceremony/index.html'
 export const PASSKEY_CALLBACK_PATH = '/passkey/callback'
 export const PASSKEY_COMPLETE_PATH = '/api/passkey/browser/complete'
 export const PASSKEY_MAX_REQUEST_LENGTH = 64 * 1024

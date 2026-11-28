@@ -10,7 +10,7 @@ import type { WebAppEnv } from '../middleware/auth'
 import type { Store } from '../../store'
 import { cliTokenFingerprint, signWebJwt, verifyPasskeySession } from '../authTokens'
 
-export function createAuthRoutes(jwtSecret: Uint8Array, store: Store): Hono<WebAppEnv> {
+export function createAuthRoutes(jwtSecret: Uint8Array, store: Store, webRpId: string): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
 
     app.post('/auth', async (c) => {
@@ -45,7 +45,7 @@ export function createAuthRoutes(jwtSecret: Uint8Array, store: Store): Hono<WebA
             if (
                 !session
                 || !credential
-                || credential.rpId !== PASSKEY_RP_ID
+                || (credential.rpId !== webRpId && credential.rpId !== PASSKEY_RP_ID)
                 || credential.namespace !== session.namespace
                 || !constantTimeEquals(credential.tokenFingerprint, fingerprint)
             ) {

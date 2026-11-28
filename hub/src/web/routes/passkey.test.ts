@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
     createPasskeyNativeLoginChallenge, encodePasskeyChallenge, PASSKEY_NATIVE_LOGIN_MAX_AGE_MS, PASSKEY_NATIVE_LOGIN_MAX_SKEW_MS,
-    PASSKEY_ORIGIN, PASSKEY_RP_ID, passkeyBase64url, passkeyUserHandleHub, validatePasskeyUserHandle
+    PASSKEY_HUB_PAGE, PASSKEY_ORIGIN, PASSKEY_RP_ID, passkeyBase64url, passkeyUserHandleHub, validatePasskeyUserHandle
 } from '@hapi/protocol/passkey'
 import { Hono } from 'hono'
 import { SoftAuthenticator } from '../testHelpers/passkeyAuthenticator'
@@ -18,6 +18,7 @@ import {
     createPasskeyLoginRoutes,
     createPasskeyManagementRoutes,
     nativePasskeyConfigFromEnv,
+    webPasskeyConfig,
     PasskeyChallengeStore,
     OFFICIAL_ANDROID_PASSKEY_ORIGINS
 } from './passkey'
@@ -38,16 +39,17 @@ type Options = { challenge: string; rp: { id: string }; user: { id: string; name
 type Session = { token: string; passkeySession: string; operation: string }
 type Listed = { passkeys: Array<{ valid: boolean }> }
 
-function createApp(store: Store, config: { now?: () => number; cors?: string[]; hub?: string } = {}) {
+function createApp(store: Store, config: { now?: () => number; cors?: string[]; hub?: string; pinnedOrigin?: string } = {}) {
     const app = new Hono<WebAppEnv>()
     const deps = {
         jwtSecret: JWT_SECRET, store,
         hubUrl: () => config.hub ?? ORIGIN,
         corsOrigins: () => config.cors ?? [],
         challenges: new PasskeyChallengeStore(config.now),
+        web: webPasskeyConfig(config.hub ?? ORIGIN, config.pinnedOrigin),
         native: { rpId: PASSKEY_RP_ID, origins: [PASSKEY_ORIGIN, ANDROID_ORIGIN] }
     }
-    app.route('/api', createAuthRoutes(JWT_SECRET, store))
+    app.route('/api', createAuthRoutes(JWT_SECRET, store, deps.web.rpId))
     app.route('/api', createPasskeyLoginRoutes(deps))
     app.use('/api/*', createAuthMiddleware(JWT_SECRET))
     app.route('/api', createPasskeyManagementRoutes(deps))
@@ -85,13 +87,13 @@ async function nativeLogin(app: Hono<WebAppEnv>, authenticator: SoftAuthenticato
 }
 const verifier = randomBytes(32).toString('base64url')
 const startBody = () => ({ state: randomBytes(32).toString('base64url'), codeChallenge: b64url(sha256(verifier)), callbackOrigin: ORIGIN })
-async function browserStart(app: Hono<WebAppEnv>, operation: 'register' | 'login', namespace = 'default') {
+async function browserStart(app: Hono<WebAppEnv>, operation: 'register' | 'login', namespace = 'default', page = PASSKEY_ORIGIN + '/') {
     const input = startBody()
     const res = await post(app, `/api/passkey/browser/${operation}/start`, { ...input, name: 'Browser' }, operation === 'register' ? await bearer(namespace) : {})
     expect(res.status).toBe(200)
     const body = await res.json() as { url: string }
     const url = new URL(body.url)
-    expect(url.origin).toBe(PASSKEY_ORIGIN)
+    expect(url.origin + url.pathname).toBe(page)
     return { request: JSON.parse(decodeURIComponent(url.hash.slice(1))) as { options: Options }, input }
 }
 function browserStartRaw(app: Hono<WebAppEnv>) {
@@ -132,6 +134,42 @@ afterAll(() => {
 beforeEach(() => { getConfiguration()._setCliApiToken('token-one', 'env', false) })
 
 describe('unified passkeys', () => {
+    it('requires an explicitly matching HTTPS DNS origin for Hub-hosted ceremonies', () => {
+        expect(webPasskeyConfig('http://localhost:3006', undefined).origin).toBe(PASSKEY_ORIGIN)
+        expect(webPasskeyConfig(ORIGIN + ':8443', ORIGIN + ':8443/')).toMatchObject({ origin: ORIGIN + ':8443', rpId: HOST })
+        for (const value of ['', 'http://hub.example.com', 'https://*.example.com', 'https://127.0.0.1',
+            'https://[::1]', ORIGIN + '/path', ORIGIN + '?data=1', ORIGIN + '#fragment', 'https://name@hub.example.com']) {
+            expect(() => webPasskeyConfig(value, value)).toThrow('HAPI_PASSKEY_WEB_ORIGIN')
+        }
+        expect(() => webPasskeyConfig(ORIGIN, 'https://other.example.com')).toThrow('HAPI_PASSKEY_WEB_ORIGIN')
+    })
+    it('registers, signs in and renews on the pinned Hub while keeping native credentials separate', async () => {
+        const store = newStore()
+        const other = 'https://app.example.com'
+        const { app } = createApp(store, { pinnedOrigin: ORIGIN, cors: [other] })
+        const native = new SoftAuthenticator(PASSKEY_RP_ID, ANDROID_ORIGIN)
+        await registerNative(app, native, 'team')
+        expect((await browserStartRaw(app)).status).toBe(404)
+        expect((await post(app, '/api/passkey/browser/login/start', { ...startBody(), callbackOrigin: other }, { origin: other })).status).toBe(400)
+
+        const local = new SoftAuthenticator(HOST, ORIGIN)
+        const page = ORIGIN + PASSKEY_HUB_PAGE
+        const registration = (await browserStart(app, 'register', 'team', page)).request.options
+        expect(registration.rp.id).toBe(HOST)
+        const response = local.create(registration)
+        expect((await complete(app, registration.challenge, response, PASSKEY_ORIGIN)).status).toBe(400)
+        expect((await exchange(app, await complete(app, registration.challenge, response, ORIGIN))).status).toBe(200)
+
+        const login = (await browserStart(app, 'login', 'team', page)).request.options
+        expect(login.allowCredentials.map(c => c.id)).toEqual([b64url(local.credentialId)])
+        const session = await (await exchange(app, await complete(app, login.challenge, local.get(login), ORIGIN))).json() as Session
+        expect((await post(app, '/api/auth', { passkeySession: session.passkeySession })).status).toBe(200)
+        const listed = await (await app.request('/api/passkeys', { headers: await bearer('team') })).json() as Listed
+        expect(listed.passkeys.map(p => p.valid)).toEqual([true, true])
+        expect((await nativeLogin(app, native)).res.status).toBe(200)
+        const shared = createApp(store).app
+        expect((await post(shared, '/api/auth', { passkeySession: session.passkeySession })).status).toBe(401)
+    })
     it('encodes stable, namespace-isolated Hub locators and hash-binds long addresses', async () => {
         const { app } = createApp(newStore())
         const first = await (await nativeOptions(app, 'register')).json() as Options

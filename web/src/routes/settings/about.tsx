@@ -7,6 +7,9 @@ import { NativeAppStoreLinks } from '@/components/NativeAppPromo'
 import { SettingsPageContent, SettingsRow, SettingsSection } from '@/components/settings/SettingsPrimitives'
 
 const buttonClassName = 'cursor-pointer rounded-lg bg-[var(--app-button)] px-3 py-2 text-sm font-medium text-[var(--app-button-text)]'
+const sourceRepo = 'https://github.com/ailedge/hapi'
+const revision = import.meta.env.VITE_HAPI_SOURCE_REVISION
+const sourceUrl = revision && /^[0-9a-f]{40}$/.test(revision) ? `${sourceRepo}/tree/${revision}` : sourceRepo
 
 export default function SettingsAboutPage() {
     const { t } = useTranslation()
@@ -39,6 +42,9 @@ export default function SettingsAboutPage() {
                     <a href="https://hapi.run" target="_blank" rel="noopener noreferrer" className="text-[var(--app-link)] hover:underline">hapi.run</a>
                 } />
                 <SettingsRow label={t('settings.about.appVersion')} trailing={<span className="text-[var(--app-hint)]">{__APP_VERSION__}</span>} />
+                <SettingsRow label={t('settings.about.source')} trailing={
+                    <a href={sourceUrl} target="_blank" rel="noopener noreferrer" className="text-[var(--app-link)] hover:underline">ailedge/hapi · AGPL-3.0</a>
+                } />
                 <SettingsRow label={t('settings.about.protocolVersion')} trailing={<span className="text-[var(--app-hint)]">{PROTOCOL_VERSION}</span>} />
             </SettingsSection>
             <SettingsSection>
