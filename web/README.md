@@ -273,7 +273,7 @@ Clear the hub override in the same dialog to return to same-origin behavior.
 
 ## Shared Passkeys
 
-Web and native apps use RP ID `auth.hapi.run`. Web registration/sign-in opens
+By default, web and native apps use RP ID `auth.hapi.run`. Web registration/sign-in opens
 a popup on the isolated static authentication origin; the Hub performs all
 verification. The opener keeps the PKCE verifier and exchanges only a short-lived
 authorization code. Configure `HAPI_PUBLIC_URL` as the canonical HTTPS Hub origin.
@@ -281,6 +281,8 @@ Separately hosted web apps need an explicit Hub `CORS_ORIGINS` entry for their
 callback origin. Wildcards do not authorize authentication callbacks. Popups
 and the opener relationship must be allowed; do not set COOP headers that sever
 the cross-origin popup/opener relationship on either site.
+
+The Hub can also [host web passkeys on its own origin](../docs/guide/authentication.md#hub-hosted-web-passkeys). The web build includes the ceremony page for that mode.
 
 Build the independent authentication site with `bun run build:passkey-site`.
 Deploy **only `website/dist/auth/`** to `auth.hapi.run`, not the marketing app.

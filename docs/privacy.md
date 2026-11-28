@@ -45,7 +45,9 @@ Passkeys are optional. If you add one, the private key is created and kept by yo
 
 Your hub stores the credential's public key, credential ID, signature counter, transports, optional name, namespace, creation and last-use times, and a keyed fingerprint of the access token that was current at registration. Rotating the access token disables those passkeys; deleting a passkey in Settings removes its record from the hub.
 
-All HAPI passkeys use the shared relying party `auth.hapi.run`. Native apps call the platform passkey API directly. The web app opens a static page hosted by the HAPI project on `https://auth.hapi.run` to run the browser passkey ceremony; that page runs in your browser, loads no third-party scripts or analytics, and sends the result directly to the hub address shown on the page. Its hosting provider may keep standard request logs (such as IP address, time, and user agent) under its own configuration. Passkey assertions, hub tokens, and session data are not sent to a HAPI project server.
+By default, HAPI passkeys use the shared relying party `auth.hapi.run`. Native apps call the platform passkey API directly. The web app opens a static page hosted by the HAPI project on `https://auth.hapi.run` to run the browser passkey ceremony; that page runs in your browser, loads no third-party scripts or analytics, and sends the result directly to the hub address shown on the page. Its hosting provider may keep standard request logs (such as IP address, time, and user agent) under its own configuration. Passkey assertions, hub tokens, and session data are not sent to a HAPI project server.
+
+When the Hub operator sets [`HAPI_PASSKEY_WEB_ORIGIN`](./guide/authentication.md#hub-hosted-web-passkeys), the browser loads the ceremony page and submits its response on the Hub's own origin. This registration and sign-in flow contacts only the Hub. Device passkey synchronization follows the settings of the user's credential provider.
 
 ## Push notifications
 
