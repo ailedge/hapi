@@ -51,7 +51,9 @@
     },
     "overrides": {
         "ws": "8.21.0",
-        "katex": "0.18.2"
+        "katex": "0.18.2",
+        "socket.io-parser": "4.2.7",
+        "seroval": "1.7.7"
     },
     "devDependencies": {
         "@playwright/test": "^1.61.0",
