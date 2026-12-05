@@ -50,6 +50,8 @@
         "release-all": "cd cli && bun run release-all"
     },
     "overrides": {
+        "cross-spawn": "7.1.1",
+        "engine.io": "6.6.13",
         "ws": "8.23.0",
         "katex": "0.18.2",
         "socket.io-parser": "4.2.7",
